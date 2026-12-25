@@ -106,3 +106,27 @@ test('returns 404 for unknown interview and 405 for GET', async () => {
   const wrongMethod = await call('/state', {}, 'GET')
   assert.equal(wrongMethod.status, 405)
 })
+
+test('registers a fail-closed authenticated route', async () => {
+  const host = await import('../index.js')
+  let route = null
+  const cleanups = []
+  const ctx = {
+    webServer: {
+      register(options) {
+        route = options
+        return () => {}
+      },
+    },
+    effect(register, _label) {
+      const cleanup = register()
+      if (typeof cleanup === 'function') cleanups.push(cleanup)
+    },
+  }
+  host.apply(ctx)
+  assert.equal(route.kind, 'prefix')
+  assert.equal(route.path, '/task-interview/api')
+  assert.equal(route.auth, 'required')
+  assert.equal(typeof route.handler, 'function')
+  for (const cleanup of cleanups) cleanup()
+})
