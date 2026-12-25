@@ -219,7 +219,7 @@ function mergeBrief(previous, next) {
     const fresh = next[key]
     const old = previous[key]
     if (Array.isArray(fresh)) {
-      if (BRIEF_REPLACE_KEYS.has(key)) merged[key] = fresh.length > 0 ? fresh : old
+      if (BRIEF_REPLACE_KEYS.has(key)) merged[key] = fresh
       else merged[key] = unionList(old, fresh)
     } else if (key === 'title') {
       merged[key] = fresh.length > 0 ? fresh : old
