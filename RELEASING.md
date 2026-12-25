@@ -28,13 +28,13 @@ npm publish --dry-run
 ## Awesome DSH Plugin catalog
 
 The catalog entry points at the monorepo subdirectory. Submit it as
-`data/plugins/fuzhongxiang__dsh-listener--task-brief.yml`:
+`data/plugins/Fzerd__dsh-listener--task-brief.yml`:
 
 ```yaml
-url: https://github.com/fuzhongxiang/dsh-listener/tree/main/task-brief
-name: fuzhongxiang/dsh-listener#task-brief
+url: https://github.com/Fzerd/dsh-listener/tree/main/task-brief
+name: Fzerd/dsh-listener#task-brief
 category: workflow
-icon: https://raw.githubusercontent.com/fuzhongxiang/dsh-listener/main/assets/icon-180.png
+icon: https://raw.githubusercontent.com/Fzerd/dsh-listener/main/assets/icon-180.png
 description:
   en: A voice-first requirement interview board that tracks a live brief, generates a Markdown requirements document, and sends it to a new DSH session.
   zh: 面向 DSH 的需求访谈板：实时整理需求、生成 Markdown 需求文档，并可发进新的 DSH 会话执行。

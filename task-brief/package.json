@@ -5,13 +5,13 @@
   "type": "module",
   "license": "MIT",
   "author": "fuzhongxiang",
-  "homepage": "https://github.com/fuzhongxiang/dsh-listener#readme",
+  "homepage": "https://github.com/Fzerd/dsh-listener#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/fuzhongxiang/dsh-listener.git"
+    "url": "https://github.com/Fzerd/dsh-listener.git"
   },
   "bugs": {
-    "url": "https://github.com/fuzhongxiang/dsh-listener/issues"
+    "url": "https://github.com/Fzerd/dsh-listener/issues"
   },
   "keywords": [
     "deepseek-harness",
