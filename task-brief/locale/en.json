@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Task Brief",
+    "description": "Voice-driven requirement interview: pick a duration, then let DSH interview you layer by layer while the requirement board updates live. You decide when it ends; conclusions unlock only after the chosen time. Export the brief or send it to execute in one click.",
+    "detail": "docs/DETAIL.md"
+  }
+}

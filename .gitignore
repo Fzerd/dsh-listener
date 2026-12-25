@@ -1,0 +1,14 @@
+node_modules/
+task-brief/scripts/__pycache__/
+*.pyc
+.DS_Store
+dist/
+.env
+.env.*
+!.env.example
+coverage/
+
+# internal development artifacts
+/CONTRACT.md
+/screenshots/
+/exports/

@@ -1,0 +1,12 @@
+{
+  "name": "dsh-listener-workspace",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.24.2"
+  },
+  "scripts": {
+    "build": "node build/build-client.mjs",
+    "test": "npm --prefix task-brief test"
+  }
+}

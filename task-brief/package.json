@@ -1,0 +1,76 @@
+{
+  "name": "dsh-task-interview",
+  "version": "0.5.0",
+  "description": "Task Brief — a voice-first requirement interview board for DeepSeek Harness: interview, track requirements live, then export or execute.",
+  "type": "module",
+  "license": "MIT",
+  "author": "fuzhongxiang",
+  "homepage": "https://github.com/fuzhongxiang/dsh-listener#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/fuzhongxiang/dsh-listener.git"
+  },
+  "bugs": {
+    "url": "https://github.com/fuzhongxiang/dsh-listener/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "dsh",
+    "requirement",
+    "interview",
+    "voice",
+    "task-brief"
+  ],
+  "main": "index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "engine.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "docs",
+    "src",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "dsh-task-interview-setup-voice": "scripts/setup-voice.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "setup-voice": "node scripts/setup-voice.mjs"
+  },
+  "engines": {
+    "dsh": ">=0.3.0-rc.2 <0.4.0",
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    },
+    "manifestVersion": 1
+  }
+}

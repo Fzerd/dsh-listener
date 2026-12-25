@@ -1,0 +1,8 @@
+# dsh-task-interview bundle patch.
+# The plugin is self-contained: it does not require the experimental DSH speech
+# stack. Local speech is optional and is configured by the user through
+# environment variables (see README).
+- insert:
+    - id: task-interview
+      name: 'dsh-task-interview'
+      config: {}
