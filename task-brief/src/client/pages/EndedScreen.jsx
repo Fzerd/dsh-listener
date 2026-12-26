@@ -100,9 +100,12 @@ export default function EndedScreen({
   data,
   executeState,
   notice,
+  embedded = false,
+  starting = false,
   onExport,
   onExecute,
   onContinue,
+  onNextRound,
   onRestart,
   docState,
   onRetryDocument,
@@ -129,7 +132,7 @@ export default function EndedScreen({
         <header className="tb-ended-head">
           <span className="tb-eyebrow">
             <CheckCircleIcon size={14} />
-            访谈已结束 · 需求文档
+            {embedded ? '本轮调整已整理 · 需求文档' : '访谈已结束 · 需求文档'}
           </span>
           <h1 className="tb-doc-title">{brief.title || '需求文档'}</h1>
           <p className="tb-doc-meta">
@@ -153,7 +156,7 @@ export default function EndedScreen({
                   <span className="tb-spin tb-spin-sm" /> 正在生成…
                 </>
               ) : documentState.status === 'ready' || documentText ? (
-                '已生成 · 导出与执行都用这一份'
+                embedded ? '已生成 · 导出与发送都用这一份' : '已生成 · 导出与执行都用这一份'
               ) : (
                 '未生成'
               )}
@@ -176,7 +179,11 @@ export default function EndedScreen({
           ) : documentLoading ? (
             <p className="tb-doc-full-waiting">正在根据整段访谈整理完整需求文档，大约需要十几秒…</p>
           ) : null}
-          <p className="tb-doc-full-note">下面是访谈过程中实时整理的条目快照，方便快速核对。</p>
+          <p className="tb-doc-full-note">
+            {embedded
+              ? '下面是这一轮访谈实时整理的条目，发送前可以快速核对。'
+              : '下面是访谈过程中实时整理的条目快照，方便快速核对。'}
+          </p>
         </section>
 
         <article className="tb-doc">
@@ -250,29 +257,72 @@ export default function EndedScreen({
           <div className="tb-execute-done" role="status">
             <CheckCircleIcon size={17} />
             <div>
-              <strong>已创建执行会话</strong>
-              <p>对话内容已发送给执行会话，正在为你打开。如果页面没有跳转，可以在会话列表里找到它。</p>
+              <strong>{embedded ? '已发送到当前对话' : '已创建执行会话'}</strong>
+              <p>
+                {embedded
+                  ? '这一轮调整已经交给当前对话接着处理。等它改完，可以点“再调整一轮”继续补充。'
+                  : '对话内容已发送给执行会话，正在为你打开。如果页面没有跳转，可以在会话列表里找到它。'}
+              </p>
             </div>
           </div>
         ) : null}
 
-        <div className="tb-ended-actions">
-          <button type="button" className="tb-btn tb-btn-ghost" onClick={onExport} disabled={executing || !documentReady} title={documentReady ? undefined : '完整文档生成后才能导出'}>
-            <DownloadIcon size={15} />
-            导出需求文档
-          </button>
-          <button type="button" className="tb-btn tb-btn-primary tb-execute-btn" onClick={onExecute} disabled={executing || !documentReady} title={documentReady ? undefined : '完整文档生成后才能发送执行'}>
-            {executing ? <span className="tb-spin tb-spin-sm" /> : <PlayIcon size={14} />}
-            {executing ? '正在创建会话…' : '一键发送执行'}
-          </button>
-          <button type="button" className="tb-btn tb-btn-ghost" onClick={onContinue} disabled={executing}>
-            <ArrowRightIcon size={15} />
-            继续聊
-          </button>
-        </div>
+        {embedded ? (
+          <div className="tb-ended-actions">
+            <button
+              type="button"
+              className="tb-btn tb-btn-primary tb-execute-btn"
+              onClick={onExecute}
+              disabled={executing || !documentReady || executeStatus === 'done'}
+              title={documentReady ? undefined : '完整文档生成后才能发送到当前对话'}
+            >
+              {executing ? <span className="tb-spin tb-spin-sm" /> : <PlayIcon size={14} />}
+              {executing ? '正在发送…' : executeStatus === 'done' ? '已发送到当前对话' : '发送到当前对话'}
+            </button>
+            {typeof onNextRound === 'function' ? (
+              <button type="button" className="tb-btn tb-btn-ghost" onClick={onNextRound} disabled={executing || starting}>
+                {starting ? <span className="tb-spin tb-spin-sm" /> : <RefreshIcon size={15} />}
+                {starting ? '正在接上当前对话…' : '再调整一轮'}
+              </button>
+            ) : null}
+            <button type="button" className="tb-btn tb-btn-ghost" onClick={onContinue} disabled={executing || starting}>
+              <ArrowRightIcon size={15} />
+              继续聊
+            </button>
+            <button
+              type="button"
+              className="tb-btn tb-btn-ghost"
+              onClick={onExport}
+              disabled={executing || !documentReady}
+              title={documentReady ? undefined : '完整文档生成后才能导出'}
+            >
+              <DownloadIcon size={15} />
+              导出需求文档
+            </button>
+          </div>
+        ) : (
+          <div className="tb-ended-actions">
+            <button type="button" className="tb-btn tb-btn-ghost" onClick={onExport} disabled={executing || !documentReady} title={documentReady ? undefined : '完整文档生成后才能导出'}>
+              <DownloadIcon size={15} />
+              导出需求文档
+            </button>
+            <button type="button" className="tb-btn tb-btn-primary tb-execute-btn" onClick={onExecute} disabled={executing || !documentReady} title={documentReady ? undefined : '完整文档生成后才能发送执行'}>
+              {executing ? <span className="tb-spin tb-spin-sm" /> : <PlayIcon size={14} />}
+              {executing ? '正在创建会话…' : '一键发送执行'}
+            </button>
+            <button type="button" className="tb-btn tb-btn-ghost" onClick={onContinue} disabled={executing}>
+              <ArrowRightIcon size={15} />
+              继续聊
+            </button>
+          </div>
+        )}
 
         <div className="tb-ended-foot">
-          <p>导出后可以在任意编辑器里继续补充；一键发送执行会把这份需求交给新的 DSH 会话逐项落实。导出与执行都需要完整需求文档先生成成功。</p>
+          <p>
+            {embedded
+              ? '发送到当前对话后，它会基于已经完成的工作接着改；不满意可以再调整一轮。导出需要一个完整生成成功的需求文档。'
+              : '导出后可以在任意编辑器里继续补充；一键发送执行会把这份需求交给新的 DSH 会话逐项落实。导出与执行都需要完整需求文档先生成成功。'}
+          </p>
           <button type="button" className="tb-ended-restart" onClick={onRestart}>
             重新开始一次访谈
           </button>

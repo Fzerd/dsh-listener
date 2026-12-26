@@ -13,7 +13,7 @@ npm publish
 
 # 3. tag and push
 cd ..
-git tag v0.5.0
+git tag v0.6.0
 git push origin main --tags
 ```
 

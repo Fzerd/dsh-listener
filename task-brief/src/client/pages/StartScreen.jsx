@@ -36,8 +36,8 @@ function NoteIcon({ name }) {
   return <SparkIcon size={15} />
 }
 
-export default function StartScreen({ onStart, starting, error, voiceState }) {
-  const [selected, setSelected] = React.useState(null)
+export default function StartScreen({ onStart, starting, error, voiceState, embedded = false, blocked = false }) {
+  const [selected, setSelected] = React.useState(embedded ? 5 : null)
   const [customOpen, setCustomOpen] = React.useState(false)
   const [customValue, setCustomValue] = React.useState('')
   const customInputRef = React.useRef(null)
@@ -46,7 +46,7 @@ export default function StartScreen({ onStart, starting, error, voiceState }) {
   const customValid = Number.isInteger(customNumber) && customNumber >= 1 && customNumber <= 180
   const customTouched = customValue.trim().length > 0
   const minutes = customOpen ? (customValid ? customNumber : null) : selected
-  const canStart = Boolean(minutes) && !starting
+  const canStart = Boolean(minutes) && !starting && !blocked
 
   React.useEffect(() => {
     if (customOpen && customInputRef.current) customInputRef.current.focus()
@@ -84,17 +84,33 @@ export default function StartScreen({ onStart, starting, error, voiceState }) {
     }
   }
 
+  const notes = embedded
+    ? [
+        NOTES[0],
+        NOTES[1],
+        {
+          icon: 'spark',
+          title: '一轮轮接着改',
+          text: '结束时把这一轮想调整的说清楚，发回当前对话即可；不合适的部分可以再来一轮。',
+        },
+      ]
+    : NOTES
+
   return (
     <div className="tb-start">
       <div className="tb-start-inner">
         <header className="tb-hero">
           <span className="tb-eyebrow">
             <SparkIcon size={14} />
-            任务布置 · 语音需求访谈
+            {embedded ? '任务布置 · 继续调整当前对话' : '任务布置 · 语音需求访谈'}
           </span>
-          <h1 className="tb-hero-title">把任务说清楚，再开始做</h1>
+          <h1 className="tb-hero-title">
+            {embedded ? '把这一轮想调整的说清楚' : '把任务说清楚，再开始做'}
+          </h1>
           <p className="tb-hero-sub">
-            用一次对话把要交出去的事聊清楚。你说、我记，右侧会同步整理成一份可以直接执行的需求文档。
+            {embedded
+              ? '我会读取当前对话的内容，并接上上一轮的安排。你说、我记，结束后把这一轮调整发回当前对话。'
+              : '用一次对话把要交出去的事聊清楚。你说、我记，右侧会同步整理成一份可以直接执行的需求文档。'}
           </p>
         </header>
 
@@ -102,7 +118,9 @@ export default function StartScreen({ onStart, starting, error, voiceState }) {
           <div className="tb-start-card-head">
             <div>
               <h2 className="tb-start-card-title">这次准备聊多久？</h2>
-              <p className="tb-start-card-sub">时长只影响能聊到多细，不影响随时结束。</p>
+              <p className="tb-start-card-sub">
+                {embedded ? '先用几分钟把调整说清楚；随时可以结束，整理好后发回当前对话。' : '时长只影响能聊到多细，不影响随时结束。'}
+              </p>
             </div>
             {minutes ? (
               <span className="tb-start-selected">
@@ -178,18 +196,19 @@ export default function StartScreen({ onStart, starting, error, voiceState }) {
             type="button"
             className="tb-start-btn"
             disabled={!canStart}
+            title={blocked ? '请先打开一个对话' : undefined}
             onClick={submit}
             aria-busy={starting ? 'true' : 'false'}
           >
             {starting ? (
               <>
                 <span className="tb-spin" />
-                正在开启访谈…
+                {embedded ? '正在接上当前对话…' : '正在开启访谈…'}
               </>
             ) : (
               <>
                 <PlayIcon size={16} />
-                开始访谈
+                {embedded ? '开始调整' : '开始访谈'}
                 {minutes ? <span className="tb-start-btn-meta">{minutes} 分钟</span> : null}
               </>
             )}
@@ -198,7 +217,7 @@ export default function StartScreen({ onStart, starting, error, voiceState }) {
         </section>
 
         <ul className="tb-start-notes">
-          {NOTES.map(note => (
+          {notes.map(note => (
             <li key={note.title} className="tb-note">
               <span className="tb-note-icon">
                 <NoteIcon name={note.icon} />
@@ -213,7 +232,9 @@ export default function StartScreen({ onStart, starting, error, voiceState }) {
 
         <p className="tb-start-foot">
           <MicIcon size={14} />
-          访谈内容仅用于整理本次需求，结束时可以导出 Markdown 或直接发送执行。
+          {embedded
+            ? '访谈内容仅用于整理这一轮调整，结束时可以发回当前对话，也可以导出 Markdown。'
+            : '访谈内容仅用于整理本次需求，结束时可以导出 Markdown 或直接发送执行。'}
           <ArrowRightIcon size={14} />
         </p>
       </div>

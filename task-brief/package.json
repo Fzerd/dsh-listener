@@ -1,6 +1,6 @@
 {
   "name": "dsh-task-interview",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Task Brief — a voice-first requirement interview board for DeepSeek Harness: interview, track requirements live, then export or execute.",
   "type": "module",
   "license": "MIT",
@@ -69,7 +69,9 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-slots",
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
       ]
     },
     "manifestVersion": 1

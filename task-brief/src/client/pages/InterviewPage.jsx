@@ -109,11 +109,15 @@ function BootSplash({ text }) {
   )
 }
 
-export default function InterviewPage({ ctx, api, executor, voice }) {
+export default function InterviewPage({ ctx, api, executor, voice, sessionId = null, embedded = false }) {
   const apiRef = React.useRef(api)
   apiRef.current = api
   const executorRef = React.useRef(executor)
   executorRef.current = executor
+  const sessionIdRef = React.useRef(sessionId)
+  React.useEffect(() => {
+    sessionIdRef.current = sessionId
+  }, [sessionId])
 
   const [screen, setScreen] = React.useState('start')
   const screenRef = React.useRef('start')
@@ -121,7 +125,7 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
     screenRef.current = screen
   }, [screen])
 
-  const [restoring, setRestoring] = React.useState(() => Boolean(readStoredSession()))
+  const [restoring, setRestoring] = React.useState(() => Boolean(embedded ? sessionId : readStoredSession()))
   const [starting, setStarting] = React.useState(false)
   const [startError, setStartError] = React.useState(null)
 
@@ -307,6 +311,24 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
     return null
   }
 
+  async function fetchSessionSnapshot(id) {
+    if (!id) return null
+    const apiInstance = apiRef.current
+    if (!apiInstance) return null
+    try {
+      if (typeof apiInstance.getSnapshotForSession === 'function') {
+        return await apiInstance.getSnapshotForSession(id)
+      }
+      if (typeof apiInstance.getSnapshot === 'function') {
+        return await apiInstance.getSnapshot({ sessionId: id })
+      }
+    } catch (err) {
+      if (err && err.code === 'interview-not-found') return null
+      throw err
+    }
+    return null
+  }
+
   function applySnapshot(snapshot, options = {}) {
     if (!snapshot || typeof snapshot !== 'object') return false
     if (Number.isFinite(Number(snapshot.startedAt))) setStartedAt(Number(snapshot.startedAt))
@@ -333,12 +355,57 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
   }
 
   React.useEffect(() => {
+    let cancelled = false
+    if (embedded) {
+      if (!sessionId) {
+        setRestoring(false)
+        return undefined
+      }
+      resetLocalState({ clearStorage: false })
+      setRestoring(true)
+      ;(async () => {
+        try {
+          const snapshot = await fetchSessionSnapshot(sessionId)
+          if (cancelled) return
+          if (!snapshot) {
+            setRestoring(false)
+            return
+          }
+          const ended = snapshot.endedAt || snapshot.phase === 'ended'
+          applySnapshot(snapshot, { silent: true })
+          if (ended) {
+            const transcript = normalizeMessages(snapshot.messages)
+            if (typeof snapshot.document === 'string' && snapshot.document.length > 0) {
+              setDocState({ status: 'ready', text: snapshot.document, error: null })
+            }
+            setEndedData({
+              interviewId: snapshot.interviewId || sessionId,
+              brief: normalizeBrief(snapshot.brief),
+              transcript,
+              endedAt: Number(snapshot.endedAt) || Date.now(),
+              startedAt: Number(snapshot.startedAt) || 0,
+              durationMs: Number(snapshot.durationMs) || 0,
+            })
+            setPhase('ended')
+            goTo('ended')
+          } else {
+            goTo('interview')
+          }
+        } catch (err) {
+          if (!cancelled) setStartError(`读取当前对话的任务记录失败：${errorText(err) || '请稍后重试'}`)
+        } finally {
+          if (!cancelled) setRestoring(false)
+        }
+      })()
+      return () => {
+        cancelled = true
+      }
+    }
     const stored = readStoredSession()
     if (!stored || !stored.interviewId) {
       setRestoring(false)
       return undefined
     }
-    let cancelled = false
     ;(async () => {
       try {
         const snapshot = await fetchSnapshot(stored.interviewId)
@@ -374,7 +441,7 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [embedded, sessionId])
 
   // 刷新/重载后恢复到结束页时，补生成完整需求文档（首次结束时的生成状态不会持久化）。
   React.useEffect(() => {
@@ -423,10 +490,30 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
       setStartError('访谈服务尚未就绪，请稍后重试。')
       return
     }
+    const targetSessionId = embedded ? String(sessionIdRef.current || '') : ''
+    if (embedded && !targetSessionId) {
+      setStartError('请先打开一个对话，再从该对话右上角的任务布置按钮进入。')
+      return
+    }
     setStarting(true)
     setStartError(null)
     try {
-      const snapshot = await apiInstance.startInterview({ durationSec: seconds })
+      let contextText = ''
+      if (targetSessionId) {
+        const executorInstance = executorRef.current
+        if (!executorInstance || typeof executorInstance.collectSessionContext !== 'function') {
+          throw new Error('读取当前对话的服务尚未就绪，请稍后重试。')
+        }
+        const contextInfo = await executorInstance.collectSessionContext(targetSessionId)
+        contextText = contextInfo && typeof contextInfo.text === 'string' ? contextInfo.text : ''
+      }
+      const request = { durationSec: seconds }
+      if (targetSessionId) {
+        request.sessionId = targetSessionId
+        request.context = contextText
+        request.carryPrevious = true
+      }
+      const snapshot = await apiInstance.startInterview(request)
       if (!snapshot || typeof snapshot !== 'object') throw new Error('访谈服务返回了空结果。')
       const nextStartedAt = Number(snapshot.startedAt) || Date.now()
       const nextDurationMs = Number(snapshot.durationMs) || seconds * 1000
@@ -451,6 +538,9 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
       setEndedData(null)
       setEndedNotice(null)
       setExecuteState({ status: 'idle' })
+      setExecuteDialogOpen(false)
+      cancelDocumentGeneration()
+      setDocState({ status: 'idle', text: '', error: null })
       setDraft('')
       setAttachments([])
       attachmentsRef.current = []
@@ -459,14 +549,21 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
       streamingRef.current = ''
       goTo('interview')
       setFocusToken((token) => token + 1)
-      storeSession({
-        interviewId: snapshot.interviewId || null,
-        durationMs: nextDurationMs,
-        startedAt: nextStartedAt,
-        phase: snapshot.phase || 'interviewing',
-      })
+      if (!embedded) {
+        storeSession({
+          interviewId: snapshot.interviewId || null,
+          durationMs: nextDurationMs,
+          startedAt: nextStartedAt,
+          phase: snapshot.phase || 'interviewing',
+        })
+      }
     } catch (err) {
-      setStartError(errorText(err) || '启动访谈失败，请稍后重试。')
+      const message = errorText(err) || '启动访谈失败，请稍后重试。'
+      if (screenRef.current === 'ended') {
+        setEndedNotice({ tone: 'error', text: `开始新一轮失败：${message}` })
+      } else {
+        setStartError(message)
+      }
     } finally {
       setStarting(false)
     }
@@ -921,15 +1018,17 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
     if (nextData.document) setDocState({ status: 'ready', text: nextData.document, error: null })
     else startDocumentGeneration(id)
     goTo('ended')
-    storeSession({
-      interviewId: id,
-      durationMs,
-      startedAt,
-      phase: 'ended',
-      brief: nextData.brief,
-      messages: nextData.transcript,
-      endedAt: nextData.endedAt,
-    })
+    if (!embedded) {
+      storeSession({
+        interviewId: id,
+        durationMs,
+        startedAt,
+        phase: 'ended',
+        brief: nextData.brief,
+        messages: nextData.transcript,
+        endedAt: nextData.endedAt,
+      })
+    }
     stopVoice()
   }
 
@@ -983,7 +1082,7 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
     }
   }
 
-  function resetToStart() {
+  function resetLocalState({ clearStorage = !embedded, screen: nextScreen = 'start' } = {}) {
     const actions = voice && voice.actions
     if (actions) {
       try {
@@ -1004,7 +1103,7 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
         /* ignore */
       }
     }
-    clearStoredSession()
+    if (clearStorage) clearStoredSession()
     setInterviewId(null)
     interviewIdRef.current = null
     setStartedAt(0)
@@ -1042,7 +1141,11 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
     setRestoring(false)
     lastFailedRef.current = null
     lastTranscriptRef.current = { text: '', at: 0 }
-    goTo('start')
+    goTo(nextScreen)
+  }
+
+  function resetToStart() {
+    resetLocalState()
   }
 
   function cancelDocumentGeneration() {
@@ -1184,6 +1287,51 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
     }
   }
 
+  async function sendFollowUp() {
+    if (!embedded || !endedData || executeState.status === 'running' || executeState.status === 'done') return
+    if (docState.status !== 'ready' || docState.text.trim().length === 0) {
+      setEndedNotice({ tone: 'error', text: '完整文档还没生成成功，请先点“重试”生成文档后再发送。' })
+      return
+    }
+    const targetSessionId = sessionIdRef.current
+    if (!targetSessionId) {
+      setEndedNotice({ tone: 'error', text: '当前对话已不在，请回到该对话后重新打开任务布置。' })
+      return
+    }
+    const executorInstance = executorRef.current
+    if (!executorInstance || typeof executorInstance.executeFollowUp !== 'function') {
+      setEndedNotice({ tone: 'error', text: '发送服务尚未就绪，请稍后重试。' })
+      return
+    }
+    setExecuteState({ status: 'running' })
+    setEndedNotice(null)
+    try {
+      const result = await executorInstance.executeFollowUp(endedData.brief, {
+        sessionId: targetSessionId,
+        document: docState.text,
+      })
+      setExecuteState({ status: 'done', sessionId: result && result.sessionId, followUp: true })
+      setEndedNotice({ tone: 'ok', text: '已发送到当前对话，它会接着处理这次调整。' })
+      const apiInstance = apiRef.current
+      if (apiInstance && typeof apiInstance.markDelivered === 'function') {
+        try {
+          await apiInstance.markDelivered({ interviewId: endedData.interviewId })
+        } catch (err) {
+          // The message is already queued; marking delivery is best-effort.
+        }
+      }
+    } catch (err) {
+      console.warn('[task-interview] follow-up failed:', err)
+      setExecuteState({ status: 'error', error: errorText(err) || '发送调整失败，请稍后重试。' })
+      setEndedNotice({ tone: 'error', text: `发送调整失败：${errorText(err) || '请稍后重试'}` })
+    }
+  }
+
+  async function handleNextRound() {
+    if (starting || executeState.status === 'running') return
+    await handleStart(300)
+  }
+
   const elapsedMs = deadline ? Math.max(0, durationMs - Math.max(0, deadline - Date.now())) : 0
   const completed = briefFilledCount(prevBriefRef.current)
   const confirmIsEnd = Boolean(confirm && confirm.kind === 'end')
@@ -1208,7 +1356,9 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
       title={confirmIsEnd ? '结束这次访谈？' : '重新开始访谈？'}
       message={
         confirmIsEnd
-          ? '结束后会整理出完整需求文档，可以导出 Markdown，也可以一键发送到新会话执行。'
+          ? embedded
+            ? '结束后会整理出这一轮的调整需求，可以发回当前对话继续处理。'
+            : '结束后会整理出完整需求文档，可以导出 Markdown，也可以一键发送到新会话执行。'
           : '当前访谈内容会被清空，已整理的需求文档不会保留。'
       }
       detail={confirmIsEnd ? `已进行 ${formatClock(elapsedMs)} · 需求完成度 ${completed}/${BRIEF_SECTIONS.length}` : null}
@@ -1223,7 +1373,7 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
 
   if (restoring) {
     return (
-      <div className="tb-shell tb-page" data-screen="restoring">
+      <div className={`tb-shell tb-page${embedded ? ' tb-embedded' : ''}`} data-screen="restoring">
         <BootSplash />
       </div>
     )
@@ -1231,16 +1381,19 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
 
   if (screen === 'ended') {
     return (
-      <div className="tb-shell tb-page" data-screen="ended">
+      <div className={`tb-shell tb-page${embedded ? ' tb-embedded' : ''}`} data-screen="ended">
         {endedData ? (
           <EndedScreen
             data={endedData}
             executeState={executeState}
             notice={endedNotice}
             docState={docState}
+            embedded={embedded}
+            starting={starting}
             onExport={handleExport}
-            onExecute={openExecuteDialog}
+            onExecute={embedded ? sendFollowUp : openExecuteDialog}
             onContinue={handleContinue}
+            onNextRound={embedded ? handleNextRound : null}
             onRestart={() => setConfirm({ kind: 'restart' })}
             onRetryDocument={handleRetryDocument}
           />
@@ -1255,8 +1408,15 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
 
   if (screen !== 'interview') {
     return (
-      <div className="tb-shell tb-page" data-screen="start">
-        <StartScreen onStart={handleStart} starting={starting} error={startError} voiceState={voiceState} />
+      <div className={`tb-shell tb-page${embedded ? ' tb-embedded' : ''}`} data-screen="start">
+        <StartScreen
+          onStart={handleStart}
+          starting={starting}
+          error={startError || (embedded && !sessionId ? '请先打开一个对话，再从该对话右上角的任务布置按钮进入。' : null)}
+          voiceState={voiceState}
+          embedded={embedded}
+          blocked={Boolean(embedded && !sessionId)}
+        />
         {confirmDialog}
       </div>
     )
@@ -1267,7 +1427,7 @@ export default function InterviewPage({ ctx, api, executor, voice }) {
   const canSend = !readingAttachments && (draft.trim().length > 0 || usableAttachments.length > 0)
 
   return (
-    <div className="tb-shell tb-page is-interview" data-screen="interview">
+    <div className={`tb-shell tb-page is-interview${embedded ? ' tb-embedded' : ''}`} data-screen="interview">
       <div className="tb-interview">
         <TopBar
           phase={phase}

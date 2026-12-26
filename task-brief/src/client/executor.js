@@ -108,12 +108,8 @@ function slugify(title) {
   return `${base || fallback}-需求.md`
 }
 
-/**
- * Build the execution prompt a fresh Session receives.
- * @param {object} brief organized requirement
- * @param {string} [document] full generated requirement document
- */
-export function briefToExecutionPrompt(brief, document) {
+/** Render the requirement and checklist shared by execution and follow-up prompts. */
+function buildRequirementBody(brief, document) {
   const source = brief ?? {}
   const title = deriveTitle(source, document)
   const generated = typeof document === 'string' ? document.trim() : ''
@@ -156,12 +152,26 @@ export function briefToExecutionPrompt(brief, document) {
     ? `以下是本次任务的需求文档（由语音需求访谈整理）：\n\n${generated}`
     : sections.join('\n')
 
-  return `这是一份由用户通过语音需求访谈确认的任务需求，请直接开始执行。
+  return { title, body, checklist }
+}
 
-## 任务：${title}
+function renderRequirement(title, body, checklist) {
+  return `## 任务：${title}
 
 ${body}
-${checklist.length > 0 ? `\n### 执行项（逐项完成）\n\n${checklist.map((item, index) => `${index + 1}. ${item}`).join('\n')}\n` : ''}
+${checklist.length > 0 ? `\n### 执行项（逐项完成）\n\n${checklist.map((item, index) => `${index + 1}. ${item}`).join('\n')}\n` : ''}`
+}
+
+/**
+ * Build the execution prompt a fresh Session receives.
+ * @param {object} brief organized requirement
+ * @param {string} [document] full generated requirement document
+ */
+export function briefToExecutionPrompt(brief, document) {
+  const { title, body, checklist } = buildRequirementBody(brief, document)
+  return `这是一份由用户通过语音需求访谈确认的任务需求，请直接开始执行。
+
+${renderRequirement(title, body, checklist)}
 ## 执行要求
 
 1. 先用 todo_write 把需求拆成任务清单（逐项一条，标注先后顺序）。
@@ -169,6 +179,43 @@ ${checklist.length > 0 ? `\n### 执行项（逐项完成）\n\n${checklist.map((
 3. 需求里「默认假设」视为已确认：按假设直接做，不需要回来确认；需要用户拍板且会阻塞的，一次只问关键的一个问题。
 4. 全部完成后，给出结果清单：完成了什么、产物在哪里、还剩什么。
 `
+}
+
+/**
+ * Build the prompt for another round inside the conversation that already did
+ * the work. It references the existing result instead of asking for a redo.
+ * @param {object} brief adjusted requirement
+ * @param {string} [document] full generated requirement document
+ */
+export function briefToFollowUpPrompt(brief, document) {
+  const { title, body, checklist } = buildRequirementBody(brief, document)
+  return `请继续处理当前对话里的任务。用户刚刚通过语音访谈对现有结果提出了调整：这是在已经完成的工作基础上的后续修改，不是从零重做。
+
+${renderRequirement(`本轮调整：${title}`, body, checklist)}
+## 本轮调整要求
+
+1. 先结合当前对话和已有产物，确认这次要改的范围；已经正确的部分保持不动，不要整体重写。
+2. 只修改与本次调整有关的内容，并补做必要的验证；有依赖的地方一起处理。
+3. 如果需求里还有「待确认事项」会影响执行，一次只问最关键的一个；「默认假设」直接采用，不必回来确认。
+4. 完成后说明：这次改了什么、产物在哪里、验证结果如何、还剩什么。
+`
+}
+
+function textFromMessage(message) {
+  if (!message || typeof message !== 'object') return ''
+  if (typeof message.text === 'string') return message.text.trim()
+  const fromBlocks = content => {
+    if (typeof content === 'string') return content.trim()
+    if (!Array.isArray(content)) return ''
+    return content
+      .filter(block => block && block.type === 'text' && typeof block.text === 'string')
+      .map(block => block.text)
+      .join('\n')
+      .trim()
+  }
+  if (Array.isArray(message.content)) return fromBlocks(message.content)
+  if (message.content && typeof message.content === 'object') return fromBlocks(message.content.content)
+  return ''
 }
 
 function downloadText(filename, text) {
@@ -224,6 +271,76 @@ export function createExecutor(ctx) {
       const filename = slugify(brief && brief.title)
       downloadText(filename, briefToMarkdown(brief, transcript, document))
       return filename
+    },
+
+    /**
+     * Read the recent conversation so the interviewer can ask about adjustments
+     * against what was actually done. Returns recent user/assistant text only.
+     * @returns {Promise<{text: string, messageCount: number, hasMore: boolean, truncated: boolean}>}
+     */
+    async collectSessionContext(sessionId, options = {}) {
+      if (!sessionId) throw new Error('当前对话不存在，无法读取上下文')
+      const sessions = service('sessions')
+      if (!sessions || typeof sessions.using !== 'function') {
+        throw new Error('会话服务尚未就绪，请稍后重试')
+      }
+      const maxChars = Math.max(1000, Math.min(40000, Number(options.maxChars) || 18000))
+      let snapshot = null
+      await sessions.using(sessionId, { source: 'task-interview-context' }, async reference => {
+        const eventSource = reference.binding && reference.binding.eventSource
+        if (eventSource && typeof eventSource.getSnapshot === 'function') {
+          snapshot = await eventSource.getSnapshot()
+        }
+      })
+      if (!snapshot) return { text: '', messageCount: 0, hasMore: false, truncated: false }
+
+      const messages = []
+      const entries = Array.isArray(snapshot.entries) ? snapshot.entries : []
+      for (const entry of entries) {
+        if (!entry || entry.type !== 'event' || !entry.event) continue
+        const event = entry.event
+        const data = event.data && typeof event.data === 'object' ? event.data : {}
+        const message = data.message && typeof data.message === 'object' ? data.message : data
+        if (event.type === 'user/message') {
+          const sourceKind = message.source && message.source.kind
+          if (typeof sourceKind === 'string' && sourceKind !== 'user') continue
+          const text = textFromMessage(message)
+          if (!text) continue
+          // Do not feed our own follow-up dispatch prompt back into the interviewer.
+          if (text.startsWith('请继续处理当前对话里的任务。用户刚刚通过语音访谈')) continue
+          messages.push({ role: '用户', text })
+        } else if (event.type === 'assistant/message') {
+          const text = textFromMessage(message)
+          if (text) messages.push({ role: '助手', text })
+        }
+      }
+
+      const selected = []
+      let remaining = maxChars
+      let truncated = false
+      for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const item = messages[index]
+        const prefix = `${item.role}：`
+        const budget = remaining - prefix.length - 2
+        if (budget <= 0) {
+          truncated = true
+          break
+        }
+        let body = item.text
+        if (body.length > Math.min(6000, budget)) {
+          body = body.slice(0, Math.min(6000, budget)).trimEnd()
+          truncated = true
+        }
+        selected.unshift(`${prefix}${body}`)
+        remaining -= prefix.length + body.length + 2
+      }
+      const more = snapshot.hasMore === true
+      let text = selected.join('\n\n')
+      if (more || truncated) {
+        const note = more ? '（当前对话只读取了最近一部分，更早的内容没有展开。）' : '（上下文过长，只保留了最近的内容。）'
+        text = `${text ? `${text}\n\n` : ''}${note}`
+      }
+      return { text, messageCount: messages.length, hasMore: more, truncated }
     },
 
     /** Host workspaces available as execution locations. */
@@ -284,6 +401,32 @@ export function createExecutor(ctx) {
       const workspaceId = workspace && (workspace.workspaceId ?? workspace.id)
       if (!workspaceId) throw new Error('项目已创建，但没有拿到工作区标识')
       return { workspaceId, path: resolved }
+    },
+
+    /**
+     * Send an adjusted brief back into the conversation that is already on
+     * screen, then keep the user there. Nothing is created or navigated to.
+     * @returns {Promise<{ sessionId: string, sent: true }>}
+     */
+    async executeFollowUp(brief, options = {}) {
+      const sessionId = options.sessionId
+      if (!sessionId) throw new Error('当前对话不存在，无法发送后续安排')
+      const sessions = service('sessions')
+      if (!sessions || typeof sessions.using !== 'function') {
+        throw new Error('会话服务尚未就绪，请稍后重试')
+      }
+      const prompt = briefToFollowUpPrompt(brief, options.document)
+      await sessions.using(sessionId, { source: 'task-interview-followup' }, async reference => {
+        const result = await reference.binding.session.prompt(
+          [{ type: 'text', text: prompt }],
+          'queue',
+          options.signal,
+        )
+        if (result && result.ok === false) {
+          throw new Error(result.error && result.error.message ? result.error.message : '发送后续安排失败')
+        }
+      })
+      return { sessionId, sent: true }
     },
 
     /**

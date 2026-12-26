@@ -27,6 +27,8 @@ const MAX_BODY_BYTES = 40 * 1024 * 1024
 const MAX_INTERVIEWS = 40
 const INTERVIEW_TTL_MS = 6 * 60 * 60 * 1000
 const MAX_MESSAGES = 800
+const MAX_SESSION_CONTEXT_CHARS = 20000
+const MAX_SESSION_ID_CHARS = 200
 const MERGE_ACKS = ['嗯，我记下了。', '好，这条我记下来。', '明白了，我先记下。', '收到，我补进整理里。']
 const DATA_ROOT = resolve(process.env.TASK_INTERVIEW_DATA_DIR ?? join(homedir(), '.dsh', 'task-interview'))
 const INTERVIEWS_FILE = join(DATA_ROOT, 'interviews.json')
@@ -92,6 +94,12 @@ function persistNow() {
         brief: interview.brief,
         document: interview.document ?? null,
         documentAt: interview.documentAt ?? null,
+        sessionId: interview.sessionId ?? null,
+        sessionContext: interview.sessionContext ?? '',
+        previousBrief: interview.previousBrief ?? null,
+        previousInterviewId: interview.previousInterviewId ?? null,
+        round: interview.round ?? 1,
+        deliveredAt: interview.deliveredAt ?? null,
       })),
     })
     if (Buffer.byteLength(payload, 'utf8') > MAX_PERSISTED_BYTES) return
@@ -140,12 +148,39 @@ function restoreInterviews() {
         brief,
         document: typeof raw.document === 'string' && raw.document.trim().length > 0 ? raw.document : null,
         documentAt: typeof raw.documentAt === 'number' ? raw.documentAt : null,
+        sessionId: cleanSessionId(raw.sessionId),
+        sessionContext: cleanSessionContext(raw.sessionContext),
+        previousBrief: sanitizeBrief(raw.previousBrief),
+        previousInterviewId: typeof raw.previousInterviewId === 'string' ? raw.previousInterviewId.slice(0, 200) : null,
+        round: Number.isFinite(raw.round) ? Math.max(1, Math.round(raw.round)) : 1,
+        deliveredAt: typeof raw.deliveredAt === 'number' ? raw.deliveredAt : null,
       })
     }
     pruneInterviews()
   } catch {
     // Ignore a corrupt or unreadable state file; the plugin still works in memory.
   }
+}
+
+function cleanSessionId(value) {
+  if (typeof value !== 'string') return null
+  const id = value.trim().slice(0, MAX_SESSION_ID_CHARS)
+  return id.length > 0 ? id : null
+}
+
+function cleanSessionContext(value) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/\r\n?/g, '\n').trim().slice(0, MAX_SESSION_CONTEXT_CHARS)
+}
+
+function latestInterviewForSession(sessionId, excludeId = null) {
+  if (!sessionId) return null
+  let latest = null
+  for (const interview of interviews.values()) {
+    if (interview.sessionId !== sessionId || interview.id === excludeId) continue
+    if (latest === null || interview.createdAt > latest.createdAt) latest = interview
+  }
+  return latest
 }
 
 function emptyBrief() {
@@ -268,6 +303,11 @@ function snapshotOf(interview) {
     canConclude: phase !== 'ended' && Date.now() >= interview.startedAt + interview.durationMs,
     concludedAt: interview.concludedAt,
     endedAt: interview.endedAt,
+    deliveredAt: interview.deliveredAt ?? null,
+    sessionId: interview.sessionId ?? null,
+    previousInterviewId: interview.previousInterviewId ?? null,
+    round: interview.round ?? 1,
+    hasSessionContext: Boolean(interview.sessionId || interview.sessionContext),
     brief: interview.brief,
     document: interview.document,
     messages: interview.messages.map(toPublicMessage),
@@ -560,7 +600,10 @@ function stripTrailingBrief(text) {
 
 function buildSystemPrompt(interview) {
   const minutes = Math.round(interview.durationMs / 60000)
+  const contextBlock = buildSessionContextBlock(interview)
   return `你是「任务布置」访谈的主持人，正在用一对一语音对话帮用户把一件要交出去的任务说清楚，并整理成一份能直接交给 DSH 智能体执行的需求文档。
+
+${contextBlock}
 
 ## 你的下游是另一个智能体（这决定你该问什么）
 聊完之后，这份需求会交给另一个 DSH 智能体去执行。它自己能决定：技术选型、代码结构与文件组织、界面布局与配色、实现步骤、内部命名、测试与日志、部署细节、依赖库。
@@ -654,6 +697,32 @@ function buildTurnInput(interview, { conclusion = false } = {}) {
   return lines.join('\n')
 }
 
+/**
+ * Context from the DSH conversation that opened this interview.
+ * It stays stable for the whole interview so each turn sees the same
+ * background without repeatedly re-reading the Session.
+ */
+function buildSessionContextBlock(interview) {
+  if (!interview.sessionId && !interview.sessionContext && (interview.previousBrief === null || interview.previousBrief === undefined)) return ''
+  const lines = []
+  if (interview.sessionContext) {
+    lines.push('## 当前对话的上下文（用户从这段 DSH 对话里发起了本轮任务安排）')
+    lines.push('下面是从当前对话中读取的最近消息，用来理解已有任务、已完成的结果和用户关心的地方。它可能不是完整历史。')
+    lines.push('')
+    lines.push(interview.sessionContext)
+    lines.push('')
+  }
+  if (interview.previousBrief !== null && interview.previousBrief !== undefined) {
+    lines.push('## 上一轮已确认的需求（本轮是在它的基础上做后续调整，不是从零开始）')
+    lines.push(JSON.stringify(interview.previousBrief))
+    lines.push('')
+  }
+  lines.push('## 本轮访谈的特别要求')
+  lines.push('这是一次围绕当前任务成果的后续安排。先接住用户想改的地方，再只补问一个真正会改变结果的澄清问题。不要重复询问当前对话或上一轮需求里已经确认过的信息；把尚未锁定的细节写进 assumptions，把必须由用户拍板的写进 openQuestions。')
+  lines.push('')
+  return lines.join('\n')
+}
+
 function buildDocumentPrompt(interview) {
   return `你是一名任务需求文档整理者。下面是一次语音需求访谈的完整记录，以及访谈过程中逐轮整理出的需求快照。
 请把这次访谈整理成一份完整、具体、可以直接交给执行智能体使用的《任务需求文档》（中文 Markdown）。
@@ -681,6 +750,10 @@ function buildDocumentInput(interview) {
 
 function buildOpeningMessage(interview) {
   const minutes = Math.round(interview.durationMs / 60000)
+  if (interview.sessionId || interview.sessionContext || interview.previousBrief) {
+    const roundPrefix = interview.previousBrief ? '上一轮已确认的需求我也看到了，' : ''
+    return `我接上了当前这段对话。${roundPrefix}接下来 ${minutes} 分钟，咱们通过说话把这次要调整的地方聊清楚。先说说，这次想在现有结果上改什么？`
+  }
   return `你好，我是这次的任务需求访谈员。接下来 ${minutes} 分钟，我会陪你把要交出去的事聊清楚——你可以直接说话，也可以打字。先从最关键的开始：如果只用一句话说，这次要做的是什么？`
 }
 
@@ -688,7 +761,7 @@ function buildOpeningMessage(interview) {
 /* Interview lifecycle                                                 */
 /* ------------------------------------------------------------------ */
 
-function createInterview(durationSec) {
+function createInterview(durationSec, options = {}) {
   const now = Date.now()
   const opening = {
     id: nextId('msg'),
@@ -710,6 +783,12 @@ function createInterview(durationSec) {
     busy: false,
     messages: [opening],
     brief: emptyBrief(),
+    sessionId: cleanSessionId(options.sessionId),
+    sessionContext: cleanSessionContext(options.sessionContext),
+    previousBrief: sanitizeBrief(options.previousBrief),
+    previousInterviewId: typeof options.previousInterviewId === 'string' ? options.previousInterviewId.slice(0, 200) : null,
+    round: Number.isFinite(options.round) ? Math.max(1, Math.round(options.round)) : 1,
+    deliveredAt: null,
   }
   opening.text = buildOpeningMessage(interview)
   interviews.set(interview.id, interview)
@@ -753,14 +832,33 @@ async function handleStart(ctx, req, res) {
     writeJson(res, 400, { ok: false, code: 'bad-duration', message: '访谈时长需要在 1 分钟到 180 分钟之间', retryable: false })
     return
   }
-  const interview = createInterview(Math.round(durationSec))
+  const sessionId = cleanSessionId(body.sessionId)
+  const sessionContext = cleanSessionContext(body.context)
+  let previousBrief = sanitizeBrief(body.previousBrief)
+  let previousInterviewId = typeof body.previousInterviewId === 'string' ? body.previousInterviewId.slice(0, 200) : null
+  let round = 1
+  if (sessionId) {
+    const previous = previousInterviewId ? interviews.get(previousInterviewId) ?? null : latestInterviewForSession(sessionId)
+    if (previous !== null && previous.sessionId === sessionId) {
+      if (previousBrief === null && body.carryPrevious === true) previousBrief = sanitizeBrief(previous.brief)
+      if (previousInterviewId === null) previousInterviewId = previous.id
+      round = Math.max(1, Math.round(previous.round ?? 1)) + 1
+    }
+  }
+  const interview = createInterview(Math.round(durationSec), {
+    sessionId,
+    sessionContext,
+    previousBrief,
+    previousInterviewId,
+    round,
+  })
   persistSoon()
   void ensureTtsWorker().catch(() => {})
   void ensureAsr().catch(() => {})
   writeJson(res, 200, {
     ...snapshotOf(interview),
     message: toPublicMessage(interview.messages[0]),
-    speak: '你好，我是这次的需求访谈员，咱们把任务聊清楚。',
+    speak: sessionId ? '我接上当前对话了，这次想调整什么？' : '你好，我是这次的需求访谈员，咱们把任务聊清楚。',
   })
 }
 
@@ -940,12 +1038,33 @@ async function handleEnd(ctx, req, res) {
 
 async function handleState(ctx, req, res) {
   const body = await readJsonBody(req)
+  let interview = null
+  if (body.interviewId) {
+    interview = interviews.get(String(body.interviewId)) ?? null
+  } else if (body.sessionId) {
+    const sessionId = cleanSessionId(body.sessionId)
+    interview = sessionId ? latestInterviewForSession(sessionId) : null
+  }
+  if (interview === null) {
+    writeJson(res, 404, { ok: false, code: 'interview-not-found', message: '这次访谈已经失效', retryable: false })
+    return
+  }
+  writeJson(res, 200, snapshotOf(interview))
+}
+
+async function handleDelivered(ctx, req, res) {
+  const body = await readJsonBody(req)
   const interview = interviews.get(String(body.interviewId ?? ''))
   if (interview === undefined) {
     writeJson(res, 404, { ok: false, code: 'interview-not-found', message: '这次访谈已经失效', retryable: false })
     return
   }
-  writeJson(res, 200, snapshotOf(interview))
+  if (interview.deliveredAt === null || interview.deliveredAt === undefined) {
+    interview.deliveredAt = Date.now()
+    interview.updatedAt = Date.now()
+    persistSoon()
+  }
+  writeJson(res, 200, { ok: true, interviewId: interview.id, deliveredAt: interview.deliveredAt })
 }
 
 async function handleHealth(ctx, req, res) {
@@ -2616,6 +2735,7 @@ const ROUTES = {
   '/conclude': handleConclude,
   '/end': handleEnd,
   '/state': handleState,
+  '/delivered': handleDelivered,
   '/health': handleHealth,
   '/document': handleDocument,
   '/tts': handleTts,

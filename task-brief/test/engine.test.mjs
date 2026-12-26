@@ -85,6 +85,48 @@ test('starts, reports state, ends, and restores snapshot after dispose', async (
   await engine.dispose()
 })
 
+test('links interviews to a conversation session and schedules the next round', async () => {
+  const sessionId = 'test-conversation-session'
+  const first = await call('/start', {
+    durationSec: 300,
+    sessionId,
+    context: '现有交付已经完成，用户希望继续调整标题与导出格式。',
+  })
+  assert.equal(first.status, 200)
+  assert.equal(first.data.sessionId, sessionId)
+  assert.equal(first.data.round, 1)
+  assert.equal(first.data.hasSessionContext, true)
+  assert.match(first.data.message.text, /我接上了当前这段对话/)
+
+  const bySession = await call('/state', { sessionId })
+  assert.equal(bySession.status, 200)
+  assert.equal(bySession.data.interviewId, first.data.interviewId)
+  assert.equal(bySession.data.sessionId, sessionId)
+
+  await call('/end', { interviewId: first.data.interviewId })
+  const second = await call('/start', {
+    durationSec: 300,
+    sessionId,
+    context: '第二轮上下文',
+    carryPrevious: true,
+  })
+  assert.equal(second.status, 200)
+  assert.equal(second.data.round, 2)
+  assert.equal(second.data.previousInterviewId, first.data.interviewId)
+  assert.equal(second.data.sessionId, sessionId)
+
+  const latest = await call('/state', { sessionId })
+  assert.equal(latest.status, 200)
+  assert.equal(latest.data.interviewId, second.data.interviewId)
+
+  const delivered = await call('/delivered', { interviewId: second.data.interviewId })
+  assert.equal(delivered.status, 200)
+  assert.equal(typeof delivered.data.deliveredAt, 'number')
+  const afterDelivered = await call('/state', { sessionId })
+  assert.equal(afterDelivered.data.deliveredAt, delivered.data.deliveredAt)
+  await call('/end', { interviewId: second.data.interviewId })
+})
+
 test('restores a persisted interview in a fresh engine module', async () => {
   assert.ok(savedInterviewId)
   delete globalThis[Symbol.for('dsh-task-interview/store')]

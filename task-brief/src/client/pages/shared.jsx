@@ -3,7 +3,7 @@
  * 仅被 pages/*.jsx 引用，不依赖宿主 API。
  */
 
-export const DURATIONS = [10, 15, 20, 30, 45, 60]
+export const DURATIONS = [5, 10, 15, 20, 30, 45, 60]
 
 export const MAX_ATTACHMENT_CHARS = 20000
 export const MAX_ATTACHMENTS = 6

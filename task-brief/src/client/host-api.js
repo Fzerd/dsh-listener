@@ -126,8 +126,19 @@ export function createInterviewApi() {
       return postJson('end', request, signal)
     },
     /** Read one interview snapshot (reconnect / reload support). */
-    getSnapshot(interviewId, signal) {
-      return postJson('state', { interviewId }, signal)
+    getSnapshot(interviewIdOrRequest, signal) {
+      const request = interviewIdOrRequest && typeof interviewIdOrRequest === 'object'
+        ? interviewIdOrRequest
+        : { interviewId: interviewIdOrRequest }
+      return postJson('state', request, signal)
+    },
+    /** Read the latest interview of a DSH conversation. */
+    getSnapshotForSession(sessionId, signal) {
+      return postJson('state', { sessionId }, signal)
+    },
+    /** Remember that this round's brief was sent back to the conversation. */
+    markDelivered(request, signal) {
+      return postJson('delivered', request, signal)
     },
     /** Create a project directory on the Host (native picker has no browse capability). */
     createProjectDir(request, signal) {
